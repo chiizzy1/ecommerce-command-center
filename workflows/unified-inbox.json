@@ -1,0 +1,700 @@
+{
+  "name": "Command Center - Unified Inbox",
+  "nodes": [
+    {
+      "id": "inbox-trigger",
+      "name": "Unified Inbox Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "unified-inbox",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inbox",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "validate-request",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\nconst validChannels = ['whatsapp', 'facebook_messenger', 'instagram_dm', 'twitter_dm', 'email', 'live_chat'];\n\nif (!input.message || !input.channel) {\n  throw new Error('Missing required fields: message and channel');\n}\n\nif (!validChannels.includes(input.channel)) {\n  throw new Error(`Invalid channel. Must be one of: ${validChannels.join(', ')}`);\n}\n\nreturn {\n  message: input.message,\n  channel: input.channel,\n  customerId: input.customerId || null,\n  customerEmail: input.customerEmail || null,\n  customerName: input.customerName || 'Customer',\n  orderId: input.orderId || null,\n  sessionId: input.sessionId || `inbox_${Date.now()}`,\n  metadata: input.metadata || {},\n  receivedAt: new Date().toISOString()\n};"
+      }
+    },
+    {
+      "id": "route-by-channel",
+      "name": "Route by Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [440, 0],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "output": 0,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 1,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "facebook_messenger",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 2,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "instagram_dm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 3,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "twitter_dm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 4,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "email",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "set-whatsapp-context",
+      "name": "Set WhatsApp Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, -200],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "📱",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "WhatsApp",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "high",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "set-facebook-context",
+      "name": "Set Facebook Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, -50],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "💬",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "Facebook Messenger",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "medium",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "set-instagram-context",
+      "name": "Set Instagram Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, 100],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "📸",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "Instagram DM",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "medium",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "set-twitter-context",
+      "name": "Set Twitter Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, 250],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "🐦",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "Twitter/X DM",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "medium",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "set-email-context",
+      "name": "Set Email Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, 400],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "📧",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "Email",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "low",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "set-other-context",
+      "name": "Set Other Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, 550],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "channelIcon",
+              "name": "channelIcon",
+              "value": "💭",
+              "type": "string"
+            },
+            {
+              "id": "channelName",
+              "name": "channelName",
+              "value": "Live Chat",
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "name": "priority",
+              "value": "high",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "merge-contexts",
+      "name": "Merge Contexts",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [880, 100],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+    {
+      "id": "call-support-bot",
+      "name": "Process with AI Bot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/customer-query",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            },
+            {
+              "name": "channel",
+              "value": "={{ $json.channel }}"
+            },
+            {
+              "name": "customerId",
+              "value": "={{ $json.customerId }}"
+            },
+            {
+              "name": "customerEmail",
+              "value": "={{ $json.customerEmail }}"
+            },
+            {
+              "name": "orderId",
+              "value": "={{ $json.orderId }}"
+            },
+            {
+              "name": "sessionId",
+              "value": "={{ $json.sessionId }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "log-to-unified-inbox",
+      "name": "Log to Unified Inbox",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1320, 100],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Unified Inbox",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Session ID": "={{ $('Merge Contexts').item.json.sessionId }}",
+            "Channel": "={{ $('Merge Contexts').item.json.channelName }}",
+            "Priority": "={{ $('Merge Contexts').item.json.priority }}",
+            "Customer ID": "={{ $('Merge Contexts').item.json.customerId }}",
+            "Customer Name": "={{ $('Merge Contexts').item.json.customerName }}",
+            "Message": "={{ $('Merge Contexts').item.json.message }}",
+            "Response": "={{ $json.response }}",
+            "Intent": "={{ $json.intent }}",
+            "Escalated": "={{ $json.escalated ? 'Yes' : 'No' }}",
+            "Received At": "={{ $('Merge Contexts').item.json.receivedAt }}",
+            "Responded At": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "format-response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1540, 100],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "success",
+              "name": "success",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "response",
+              "name": "response",
+              "value": "={{ $('Process with AI Bot').item.json.response }}",
+              "type": "string"
+            },
+            {
+              "id": "intent",
+              "name": "intent",
+              "value": "={{ $('Process with AI Bot').item.json.intent }}",
+              "type": "string"
+            },
+            {
+              "id": "channel",
+              "name": "channel",
+              "value": "={{ $('Merge Contexts').item.json.channelName }}",
+              "type": "string"
+            },
+            {
+              "id": "sessionId",
+              "name": "sessionId",
+              "value": "={{ $('Merge Contexts').item.json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "escalated",
+              "name": "escalated",
+              "value": "={{ $('Process with AI Bot').item.json.escalated }}",
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "send-response",
+      "name": "Send Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1760, 100],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      }
+    },
+    {
+      "id": "sticky-note",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 📬 Command Center - Unified Inbox\n\n**Purpose:** Central entry point for all customer messages\n\n**Supported Channels:**\n• WhatsApp (high priority)\n• Facebook Messenger (medium)\n• Instagram DM (medium)\n• Twitter/X DM (medium)\n• Email (low)\n• Live Chat (high)\n\n**Flow:**\n1. Receive message from any channel\n2. Validate and normalize request\n3. Add channel-specific context\n4. Route to AI Customer Support Bot\n5. Log to Unified Inbox table\n6. Return standardized response\n\n**Use Case:** External systems can send messages to this single endpoint instead of integrating with the AI bot directly.",
+        "width": 400,
+        "height": 360
+      }
+    }
+  ],
+  "connections": {
+    "Unified Inbox Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Route by Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Channel": {
+      "main": [
+        [
+          {
+            "node": "Set WhatsApp Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Facebook Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Instagram Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Twitter Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Email Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Other Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set WhatsApp Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Facebook Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Instagram Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Twitter Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Email Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Other Context": {
+      "main": [
+        [
+          {
+            "node": "Merge Contexts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Contexts": {
+      "main": [
+        [
+          {
+            "node": "Process with AI Bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process with AI Bot": {
+      "main": [
+        [
+          {
+            "node": "Log to Unified Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Unified Inbox": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Send Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "command-center"
+    },
+    {
+      "name": "unified-inbox"
+    },
+    {
+      "name": "router"
+    }
+  ]
+}

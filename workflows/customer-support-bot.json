@@ -1,0 +1,639 @@
+{
+  "name": "Order Ops - Customer Support Bot",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Incoming Customer Query",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "customer-support-bot",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "customer-query",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "validate-input",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "jsCode": "// Validate required fields\nconst input = $input.first().json;\n\nif (!input.message || input.message.trim() === '') {\n  throw new Error('Message is required');\n}\n\nif (!input.channel) {\n  throw new Error('Channel identifier is required');\n}\n\nreturn {\n  message: input.message.trim(),\n  channel: input.channel,\n  customerId: input.customerId || null,\n  customerEmail: input.customerEmail || null,\n  orderId: input.orderId || null,\n  timestamp: new Date().toISOString(),\n  sessionId: input.sessionId || `session_${Date.now()}`\n};"
+      }
+    },
+    {
+      "id": "classify-intent",
+      "name": "AI Classify Intent",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [440, 0],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a customer support intent classifier for an e-commerce store.\n\nClassify the following customer message into ONE of these categories:\n- ORDER_STATUS: Customer wants to know order status, tracking, delivery time\n- RETURN_REQUEST: Customer wants to return or exchange an item\n- PRODUCT_QUESTION: Customer has questions about products\n- COMPLAINT: Customer is unhappy or has a complaint\n- GENERAL: Any other general inquiry\n- HUMAN_NEEDED: Complex issue requiring human intervention\n\nRespond with ONLY a JSON object in this exact format:\n{\"intent\": \"CATEGORY\", \"confidence\": 0.0-1.0, \"extracted_order_id\": null or \"#12345\"}\n\nCustomer message: {{ $json.message }}"
+        }
+      }
+    },
+    {
+      "id": "parse-intent",
+      "name": "Parse Intent Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "parameters": {
+        "jsCode": "const aiResponse = $input.first().json.text || $input.first().json.response;\nconst originalData = $('Validate Input').first().json;\n\ntry {\n  // Try to parse as JSON\n  const parsed = JSON.parse(aiResponse.trim());\n  \n  return {\n    ...originalData,\n    intent: parsed.intent || 'GENERAL',\n    confidence: parsed.confidence || 0.5,\n    extractedOrderId: parsed.extracted_order_id || originalData.orderId\n  };\n} catch (e) {\n  // If parsing fails, try to extract intent from text\n  const text = aiResponse.toUpperCase();\n  let intent = 'GENERAL';\n  \n  if (text.includes('ORDER_STATUS')) intent = 'ORDER_STATUS';\n  else if (text.includes('RETURN')) intent = 'RETURN_REQUEST';\n  else if (text.includes('PRODUCT')) intent = 'PRODUCT_QUESTION';\n  else if (text.includes('COMPLAINT')) intent = 'COMPLAINT';\n  else if (text.includes('HUMAN')) intent = 'HUMAN_NEEDED';\n  \n  return {\n    ...originalData,\n    intent: intent,\n    confidence: 0.5,\n    extractedOrderId: originalData.orderId\n  };\n}"
+      }
+    },
+    {
+      "id": "route-by-intent",
+      "name": "Route by Intent",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [880, 0],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "output": 0,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "ORDER_STATUS",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 1,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "RETURN_REQUEST",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 2,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "PRODUCT_QUESTION",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 3,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "HUMAN_NEEDED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "lookup-order",
+      "name": "Lookup Order in Shopify",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [1100, -200],
+      "parameters": {
+        "resource": "order",
+        "operation": "get",
+        "orderId": "={{ $json.extractedOrderId }}"
+      },
+      "credentials": {
+        "shopifyApi": {
+          "id": "SHOPIFY_CREDENTIAL_ID",
+          "name": "Shopify Store"
+        }
+      }
+    },
+    {
+      "id": "generate-order-response",
+      "name": "Generate Order Status Response",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1320, -200],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a friendly customer support agent. Generate a helpful response about order status.\n\nOrder Details:\n- Order #: {{ $json.order_number }}\n- Status: {{ $json.fulfillment_status || 'Processing' }}\n- Financial Status: {{ $json.financial_status }}\n- Items: {{ $json.line_items.map(i => i.title).join(', ') }}\n- Shipping: {{ $json.shipping_address?.city }}, {{ $json.shipping_address?.country }}\n- Tracking: {{ $json.fulfillments?.[0]?.tracking_url || 'Not yet available' }}\n\nOriginal customer question: {{ $('Validate Input').item.json.message }}\n\nGenerate a warm, helpful response (2-3 sentences max). Include tracking info if available."
+        }
+      }
+    },
+    {
+      "id": "generate-return-response",
+      "name": "Generate Return Response",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1100, -50],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a friendly customer support agent. A customer wants to make a return.\n\nCustomer message: {{ $json.message }}\n\nGenerate a helpful response that:\n1. Acknowledges their return request\n2. Explains our 30-day return policy\n3. Asks for their order number if not provided\n4. Lets them know we'll send return instructions\n\nKeep it warm and concise (2-3 sentences)."
+        }
+      }
+    },
+    {
+      "id": "generate-product-response",
+      "name": "Generate Product Response",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1100, 100],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a friendly customer support agent. A customer has a product question.\n\nCustomer message: {{ $json.message }}\n\nGenerate a helpful response. Since you don't have access to the full product catalog right now, politely:\n1. Acknowledge their question\n2. Ask for specific product details if needed\n3. Offer to connect them with a specialist\n\nKeep it warm and concise (2-3 sentences)."
+        }
+      }
+    },
+    {
+      "id": "generate-human-needed",
+      "name": "Escalate to Human",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1100, 250],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "response",
+              "name": "response",
+              "value": "I understand you need some help with this. Let me connect you with one of our team members who can assist you better. Someone will be with you shortly! 🙋",
+              "type": "string"
+            },
+            {
+              "id": "escalated",
+              "name": "escalated",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "generate-general-response",
+      "name": "Generate General Response",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1100, 400],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a friendly customer support agent for an e-commerce store.\n\nCustomer message: {{ $json.message }}\n\nGenerate a helpful, friendly response. If you're not sure what they need, ask a clarifying question.\n\nKeep it warm and concise (2-3 sentences)."
+        }
+      }
+    },
+    {
+      "id": "merge-responses",
+      "name": "Merge Responses",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1540, 0],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+    {
+      "id": "format-response",
+      "name": "Format Final Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1760, 0],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "finalResponse",
+              "name": "response",
+              "value": "={{ $json.text || $json.response || 'I apologize, but I encountered an issue. Please try again or contact us directly.' }}",
+              "type": "string"
+            },
+            {
+              "id": "intent",
+              "name": "intent",
+              "value": "={{ $('Parse Intent Response').item.json.intent }}",
+              "type": "string"
+            },
+            {
+              "id": "sessionId",
+              "name": "sessionId",
+              "value": "={{ $('Validate Input').item.json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "timestamp",
+              "name": "timestamp",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "log-conversation",
+      "name": "Log to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1980, 0],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Conversations",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Session ID": "={{ $json.sessionId }}",
+            "Channel": "={{ $('Validate Input').item.json.channel }}",
+            "Customer Message": "={{ $('Validate Input').item.json.message }}",
+            "Bot Response": "={{ $json.response }}",
+            "Intent": "={{ $json.intent }}",
+            "Escalated": "={{ $('Parse Intent Response').item.json.intent === 'HUMAN_NEEDED' ? 'Yes' : 'No' }}",
+            "Timestamp": "={{ $json.timestamp }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "send-response",
+      "name": "Send Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2200, 0],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  success: true,\n  response: $json.response,\n  intent: $json.intent,\n  sessionId: $json.sessionId,\n  escalated: $('Parse Intent Response').item.json.intent === 'HUMAN_NEEDED'\n} }}"
+      }
+    },
+    {
+      "id": "notify-team-escalation",
+      "name": "Notify Team (Escalation)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [1320, 250],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "support-escalations",
+          "mode": "name"
+        },
+        "text": "=🚨 *Customer Escalation*\n\n*Channel:* {{ $('Validate Input').item.json.channel }}\n*Session:* `{{ $('Validate Input').item.json.sessionId }}`\n\n*Customer Message:*\n> {{ $('Validate Input').item.json.message }}\n\n_Please respond to this customer ASAP_",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [440, 200],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list"
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "id": "sticky-note-description",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 🤖 Order Ops - Customer Support Bot\n\n**Trigger:** Webhook (receives queries from all channels)\n\n**Flow:**\n1. Validate incoming message\n2. AI classifies intent (OpenAI)\n3. Route by intent type:\n   - ORDER_STATUS → Lookup Shopify → AI response\n   - RETURN_REQUEST → Return policy response\n   - PRODUCT_QUESTION → Product inquiry response\n   - HUMAN_NEEDED → Escalate to team\n   - GENERAL → General AI response\n4. Log conversation to Airtable\n5. Send response back to webhook caller\n\n**Credentials:**\n- OpenAI API\n- Shopify API\n- Slack Bot (for escalations)\n- Airtable Token",
+        "width": 400,
+        "height": 380
+      }
+    }
+  ],
+  "connections": {
+    "Incoming Customer Query": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "AI Classify Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Classify Intent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Generate Order Status Response",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Generate Return Response",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Generate Product Response",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Generate General Response",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Classify Intent": {
+      "main": [
+        [
+          {
+            "node": "Parse Intent Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Intent Response": {
+      "main": [
+        [
+          {
+            "node": "Route by Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Intent": {
+      "main": [
+        [
+          {
+            "node": "Lookup Order in Shopify",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate Return Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate Product Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate to Human",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate General Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Order in Shopify": {
+      "main": [
+        [
+          {
+            "node": "Generate Order Status Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Order Status Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Return Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Product Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to Human": {
+      "main": [
+        [
+          {
+            "node": "Notify Team (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Team (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Merge Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate General Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Responses": {
+      "main": [
+        [
+          {
+            "node": "Format Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Final Response": {
+      "main": [
+        [
+          {
+            "node": "Log to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Airtable": {
+      "main": [
+        [
+          {
+            "node": "Send Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "e-commerce"
+    },
+    {
+      "name": "ai"
+    },
+    {
+      "name": "customer-support"
+    },
+    {
+      "name": "chatbot"
+    }
+  ]
+}

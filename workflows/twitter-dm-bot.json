@@ -1,0 +1,362 @@
+{
+  "name": "Social Hub - Twitter/X DM Bot",
+  "nodes": [
+    {
+      "id": "twitter-webhook",
+      "name": "Twitter Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "twitter-dm",
+      "parameters": {
+        "httpMethod": "={{$parameter.httpMethod}}",
+        "path": "twitter",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "check-crc",
+      "name": "Is CRC Challenge?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [220, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "crc-check",
+              "leftValue": "={{ $json.query?.crc_token }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "handle-crc",
+      "name": "Generate CRC Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, -100],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst crcToken = $input.first().json.query?.crc_token;\nconst consumerSecret = $env.TWITTER_CONSUMER_SECRET;\n\nconst hmac = crypto.createHmac('sha256', consumerSecret);\nhmac.update(crcToken);\nconst responseToken = 'sha256=' + hmac.digest('base64');\n\nreturn {\n  response_token: responseToken\n};"
+      }
+    },
+    {
+      "id": "respond-crc",
+      "name": "Respond CRC",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [660, -100],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      }
+    },
+    {
+      "id": "extract-dm",
+      "name": "Extract DM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 100],
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\n// Twitter Account Activity API structure\nconst dmEvents = input.body?.direct_message_events;\nconst users = input.body?.users || {};\n\nif (!dmEvents || dmEvents.length === 0) {\n  return [{ json: { skip: true } }];\n}\n\n// Process only message_create events\nconst event = dmEvents[0];\nif (event.type !== 'message_create') {\n  return [{ json: { skip: true } }];\n}\n\nconst senderId = event.message_create?.sender_id;\nconst recipientId = event.message_create?.target?.recipient_id;\nconst forUserId = input.body?.for_user_id;\n\n// Skip if we sent this message (echo)\nif (senderId === forUserId) {\n  return [{ json: { skip: true } }];\n}\n\nconst sender = users[senderId] || {};\n\nreturn {\n  senderId: senderId,\n  senderHandle: sender.screen_name || 'unknown',\n  senderName: sender.name || 'Customer',\n  recipientId: recipientId,\n  messageId: event.id,\n  text: event.message_create?.message_data?.text || '',\n  timestamp: new Date(parseInt(event.created_timestamp)).toISOString(),\n  channel: 'twitter_dm',\n  forUserId: forUserId,\n  skip: false\n};"
+      }
+    },
+    {
+      "id": "check-skip",
+      "name": "Has Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 100],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "not-skip",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "call-support-bot",
+      "name": "Call Support Bot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 50],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/customer-query",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.text }}"
+            },
+            {
+              "name": "channel",
+              "value": "twitter_dm"
+            },
+            {
+              "name": "customerId",
+              "value": "={{ $json.senderId }}"
+            },
+            {
+              "name": "sessionId",
+              "value": "=tw_{{ $json.senderId }}_{{ $now.format('yyyyMMdd') }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "send-twitter-reply",
+      "name": "Send Twitter DM Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 50],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twitter.com/2/dm_conversations/with/{{ $('Extract DM').item.json.senderId }}/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twitterOAuth1Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \"{{ $json.response }}\"\n}"
+      },
+      "credentials": {
+        "twitterOAuth1Api": {
+          "id": "TWITTER_CREDENTIAL_ID",
+          "name": "Twitter/X API"
+        }
+      }
+    },
+    {
+      "id": "log-conversation",
+      "name": "Log Conversation",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1320, 50],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Conversations",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Channel": "Twitter/X DM",
+            "Customer ID": "={{ $('Extract DM').item.json.senderId }}",
+            "Customer Name": "=@{{ $('Extract DM').item.json.senderHandle }}",
+            "Customer Message": "={{ $('Extract DM').item.json.text }}",
+            "Bot Response": "={{ $('Call Support Bot').item.json.response }}",
+            "Intent": "={{ $('Call Support Bot').item.json.intent }}",
+            "Timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "respond-ok",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1540, 50],
+      "parameters": {
+        "respondWith": "noData",
+        "responseCode": "200"
+      }
+    },
+    {
+      "id": "respond-skip",
+      "name": "Respond Skip",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [880, 200],
+      "parameters": {
+        "respondWith": "noData",
+        "responseCode": "200"
+      }
+    },
+    {
+      "id": "sticky-note",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 🐦 Social Hub - Twitter/X DM Bot\n\n**Trigger:** Twitter Account Activity API Webhook\n\n**Flow:**\n1. Handle CRC challenge (required by Twitter)\n2. Extract DM from webhook payload\n3. Skip if it's our own message (echo)\n4. Call Customer Support Bot\n5. Reply via Twitter API v2\n6. Log conversation to Airtable\n\n**Setup:**\n1. Apply for Twitter Developer Account\n2. Create App with DM permissions\n3. Set up Account Activity API webhook\n4. Store TWITTER_CONSUMER_SECRET in env",
+        "width": 380,
+        "height": 300
+      }
+    }
+  ],
+  "connections": {
+    "Twitter Webhook": {
+      "main": [
+        [
+          {
+            "node": "Is CRC Challenge?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is CRC Challenge?": {
+      "main": [
+        [
+          {
+            "node": "Generate CRC Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract DM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate CRC Response": {
+      "main": [
+        [
+          {
+            "node": "Respond CRC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract DM": {
+      "main": [
+        [
+          {
+            "node": "Has Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Message?": {
+      "main": [
+        [
+          {
+            "node": "Call Support Bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Support Bot": {
+      "main": [
+        [
+          {
+            "node": "Send Twitter DM Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Twitter DM Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Conversation": {
+      "main": [
+        [
+          {
+            "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "social"
+    },
+    {
+      "name": "twitter"
+    },
+    {
+      "name": "chatbot"
+    }
+  ]
+}

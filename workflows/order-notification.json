@@ -1,0 +1,382 @@
+{
+  "name": "Order Ops - New Order Notification",
+  "nodes": [
+    {
+      "id": "trigger-shopify-order",
+      "name": "New Shopify Order",
+      "type": "n8n-nodes-base.shopifyTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "topic": "orders/create"
+      },
+      "credentials": {
+        "shopifyApi": {
+          "id": "SHOPIFY_CREDENTIAL_ID",
+          "name": "Shopify Store"
+        }
+      }
+    },
+    {
+      "id": "extract-order-data",
+      "name": "Extract Order Details",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [220, 0],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "orderNumber",
+              "name": "orderNumber",
+              "value": "={{ $json.order_number }}",
+              "type": "string"
+            },
+            {
+              "id": "customerName",
+              "name": "customerName",
+              "value": "={{ $json.customer?.first_name ?? 'Guest' }} {{ $json.customer?.last_name ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "customerEmail",
+              "name": "customerEmail",
+              "value": "={{ $json.customer?.email ?? 'N/A' }}",
+              "type": "string"
+            },
+            {
+              "id": "totalPrice",
+              "name": "totalPrice",
+              "value": "={{ $json.total_price }}",
+              "type": "number"
+            },
+            {
+              "id": "currency",
+              "name": "currency",
+              "value": "={{ $json.currency }}",
+              "type": "string"
+            },
+            {
+              "id": "itemCount",
+              "name": "itemCount",
+              "value": "={{ $json.line_items?.length ?? 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "itemsSummary",
+              "name": "itemsSummary",
+              "value": "={{ $json.line_items?.map(item => `${item.quantity}x ${item.title}`).join(', ') ?? 'No items' }}",
+              "type": "string"
+            },
+            {
+              "id": "shippingCountry",
+              "name": "shippingCountry",
+              "value": "={{ $json.shipping_address?.country ?? 'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "shippingCity",
+              "name": "shippingCity",
+              "value": "={{ $json.shipping_address?.city ?? 'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "financialStatus",
+              "name": "financialStatus",
+              "value": "={{ $json.financial_status }}",
+              "type": "string"
+            },
+            {
+              "id": "createdAt",
+              "name": "createdAt",
+              "value": "={{ $json.created_at }}",
+              "type": "string"
+            },
+            {
+              "id": "shopifyOrderUrl",
+              "name": "shopifyOrderUrl",
+              "value": "=https://admin.shopify.com/store/YOUR_STORE/orders/{{ $json.id }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-vip-order",
+      "name": "Is VIP Order?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [440, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "vip-check",
+              "leftValue": "={{ $json.totalPrice }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "format-vip-message",
+      "name": "Format VIP Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, -100],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=🚨 *VIP ORDER ALERT* 🚨\n\n*Order #{{ $json.orderNumber }}*\n💰 *Total:* {{ $json.currency }} {{ $json.totalPrice }}\n👤 *Customer:* {{ $json.customerName }}\n📧 *Email:* {{ $json.customerEmail }}\n\n📦 *Items ({{ $json.itemCount }}):*\n{{ $json.itemsSummary }}\n\n🌍 *Ships to:* {{ $json.shippingCity }}, {{ $json.shippingCountry }}\n💳 *Payment:* {{ $json.financialStatus }}\n\n<{{ $json.shopifyOrderUrl }}|View in Shopify>",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "format-regular-message",
+      "name": "Format Regular Order",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [660, 100],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=📦 *New Order #{{ $json.orderNumber }}*\n\n💰 {{ $json.currency }} {{ $json.totalPrice }} • {{ $json.itemCount }} item(s)\n👤 {{ $json.customerName }} • {{ $json.shippingCity }}, {{ $json.shippingCountry }}\n\n<{{ $json.shopifyOrderUrl }}|View Order>",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "merge-messages",
+      "name": "Merge Messages",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [880, 0],
+      "parameters": {
+        "mode": "combine",
+        "mergeByFields": {
+          "values": []
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "send-slack-notification",
+      "name": "Send to Slack #orders",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [1100, 0],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "orders",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackMessage }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "id": "log-to-airtable",
+      "name": "Log Order to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1320, 0],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Order ID": "={{ $('Extract Order Details').item.json.orderNumber }}",
+            "Customer Name": "={{ $('Extract Order Details').item.json.customerName }}",
+            "Customer Email": "={{ $('Extract Order Details').item.json.customerEmail }}",
+            "Total": "={{ $('Extract Order Details').item.json.totalPrice }}",
+            "Currency": "={{ $('Extract Order Details').item.json.currency }}",
+            "Items": "={{ $('Extract Order Details').item.json.itemsSummary }}",
+            "Status": "={{ $('Extract Order Details').item.json.financialStatus }}",
+            "Country": "={{ $('Extract Order Details').item.json.shippingCountry }}",
+            "Created At": "={{ $('Extract Order Details').item.json.createdAt }}",
+            "Shopify URL": "={{ $('Extract Order Details').item.json.shopifyOrderUrl }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "sticky-note-description",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 📦 Order Ops - New Order Notification\n\n**Trigger:** Shopify new order webhook\n\n**Flow:**\n1. Extract key order details\n2. Check if VIP order (> $200)\n3. Format appropriate Slack message\n4. Send notification to #orders channel\n5. Log to Airtable Orders table\n\n**Credentials Needed:**\n- Shopify API\n- Slack Bot Token\n- Airtable Token",
+        "width": 350,
+        "height": 280
+      }
+    }
+  ],
+  "connections": {
+    "New Shopify Order": {
+      "main": [
+        [
+          {
+            "node": "Extract Order Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Order Details": {
+      "main": [
+        [
+          {
+            "node": "Is VIP Order?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is VIP Order?": {
+      "main": [
+        [
+          {
+            "node": "Format VIP Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Regular Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format VIP Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Regular Order": {
+      "main": [
+        [
+          {
+            "node": "Merge Messages",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Messages": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack #orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Slack #orders": {
+      "main": [
+        [
+          {
+            "node": "Log Order to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "e-commerce"
+    },
+    {
+      "name": "shopify"
+    },
+    {
+      "name": "slack"
+    },
+    {
+      "name": "orders"
+    }
+  ]
+}

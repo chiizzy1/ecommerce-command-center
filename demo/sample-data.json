@@ -1,0 +1,153 @@
+{
+  "orders": [
+    {
+      "order_number": "#1001",
+      "customer": {
+        "first_name": "Sarah",
+        "last_name": "Johnson",
+        "email": "sarah.j@example.com"
+      },
+      "total_price": "249.99",
+      "line_items": [
+        {
+          "title": "Premium Wireless Headphones",
+          "quantity": 1,
+          "price": "199.99"
+        },
+        {
+          "title": "USB-C Cable",
+          "quantity": 2,
+          "price": "25.00"
+        }
+      ],
+      "shipping_address": {
+        "city": "Austin",
+        "province": "TX",
+        "country": "United States"
+      },
+      "fulfillment_status": "fulfilled",
+      "tracking_url": "https://tracking.example.com/ABC123"
+    },
+    {
+      "order_number": "#1002",
+      "customer": {
+        "first_name": "Mike",
+        "last_name": "Chen",
+        "email": "mike.c@example.com"
+      },
+      "total_price": "89.99",
+      "line_items": [
+        {
+          "title": "Bluetooth Speaker",
+          "quantity": 1,
+          "price": "89.99"
+        }
+      ],
+      "shipping_address": {
+        "city": "Seattle",
+        "province": "WA",
+        "country": "United States"
+      },
+      "fulfillment_status": null,
+      "tracking_url": null
+    }
+  ],
+  "inventory_alerts": [
+    {
+      "product_title": "Premium Wireless Headphones",
+      "variant_title": "Black",
+      "sku": "PWH-BLK-001",
+      "quantity": 3,
+      "status": "critical"
+    },
+    {
+      "product_title": "USB-C Cable",
+      "variant_title": "1m",
+      "sku": "USB-C-1M",
+      "quantity": 0,
+      "status": "out_of_stock"
+    },
+    {
+      "product_title": "Bluetooth Speaker",
+      "variant_title": "Blue",
+      "sku": "BTS-BLU-001",
+      "quantity": 8,
+      "status": "low"
+    }
+  ],
+  "customer_messages": [
+    {
+      "channel": "whatsapp",
+      "message": "Where is my order #1001? I ordered 3 days ago.",
+      "expected_intent": "ORDER_STATUS"
+    },
+    {
+      "channel": "instagram_dm",
+      "message": "I want to return the headphones I bought. They don't fit well.",
+      "expected_intent": "RETURN_REQUEST"
+    },
+    {
+      "channel": "facebook_messenger",
+      "message": "Do you have the speaker in red color?",
+      "expected_intent": "PRODUCT_QUESTION"
+    },
+    {
+      "channel": "twitter_dm",
+      "message": "I've been waiting 2 weeks for my order and no one is responding to my emails! This is ridiculous!",
+      "expected_intent": "HUMAN_NEEDED"
+    },
+    {
+      "channel": "whatsapp",
+      "message": "Hi! What are your store hours?",
+      "expected_intent": "GENERAL"
+    }
+  ],
+  "webhook_payloads": {
+    "whatsapp_message": {
+      "entry": [
+        {
+          "changes": [
+            {
+              "value": {
+                "messages": [
+                  {
+                    "id": "wamid.xxx",
+                    "from": "15551234567",
+                    "timestamp": "1707048000",
+                    "type": "text",
+                    "text": { "body": "Where is my order #1001?" }
+                  }
+                ],
+                "contacts": [
+                  {
+                    "profile": { "name": "Sarah Johnson" }
+                  }
+                ],
+                "metadata": {
+                  "phone_number_id": "1234567890"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "facebook_message": {
+      "entry": [
+        {
+          "messaging": [
+            {
+              "sender": { "id": "1234567890" },
+              "recipient": { "id": "0987654321" },
+              "timestamp": 1707048000000,
+              "message": {
+                "mid": "m_xxx",
+                "text": "Do you have the speaker in red?"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

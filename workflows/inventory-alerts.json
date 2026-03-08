@@ -1,0 +1,553 @@
+{
+  "name": "Order Ops - Inventory Alerts",
+  "nodes": [
+    {
+      "id": "schedule-trigger",
+      "name": "Hourly Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "get-all-products",
+      "name": "Get All Products",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "parameters": {
+        "resource": "product",
+        "operation": "getAll",
+        "returnAll": true
+      },
+      "credentials": {
+        "shopifyApi": {
+          "id": "SHOPIFY_CREDENTIAL_ID",
+          "name": "Shopify Store"
+        }
+      }
+    },
+    {
+      "id": "extract-inventory",
+      "name": "Extract Inventory Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0],
+      "parameters": {
+        "jsCode": "// Extract inventory from product variants\nconst products = $input.all();\nconst inventoryItems = [];\n\nconst LOW_STOCK_THRESHOLD = 10;\nconst CRITICAL_THRESHOLD = 3;\n\nfor (const product of products) {\n  const p = product.json;\n  \n  // Each product can have multiple variants\n  for (const variant of (p.variants || [])) {\n    const quantity = variant.inventory_quantity || 0;\n    \n    let status = 'ok';\n    if (quantity === 0) {\n      status = 'out_of_stock';\n    } else if (quantity <= CRITICAL_THRESHOLD) {\n      status = 'critical';\n    } else if (quantity <= LOW_STOCK_THRESHOLD) {\n      status = 'low';\n    }\n    \n    if (status !== 'ok') {\n      inventoryItems.push({\n        productId: p.id,\n        productTitle: p.title,\n        variantId: variant.id,\n        variantTitle: variant.title,\n        sku: variant.sku || 'N/A',\n        quantity: quantity,\n        status: status,\n        price: variant.price,\n        productUrl: `https://admin.shopify.com/store/YOUR_STORE/products/${p.id}`\n      });\n    }\n  }\n}\n\nreturn inventoryItems.map(item => ({ json: item }));"
+      }
+    },
+    {
+      "id": "check-has-alerts",
+      "name": "Any Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-items",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "split-by-status",
+      "name": "Split by Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [880, -50],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "output": 0,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "critical",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 1,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "out_of_stock",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "output": 2,
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "low",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "format-critical-alert",
+      "name": "Format Critical Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1100, -150],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=🚨 *CRITICAL STOCK ALERT* 🚨\n\n*{{ $json.productTitle }}*\n{{ $json.variantTitle !== 'Default Title' ? '• ' + $json.variantTitle : '' }}\n\n⚠️ *Only {{ $json.quantity }} left!*\nSKU: `{{ $json.sku }}`\n\n<{{ $json.productUrl }}|View Product>",
+              "type": "string"
+            },
+            {
+              "id": "alertType",
+              "name": "alertType",
+              "value": "critical",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "format-oos-alert",
+      "name": "Format Out of Stock",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1100, 0],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=❌ *OUT OF STOCK* ❌\n\n*{{ $json.productTitle }}*\n{{ $json.variantTitle !== 'Default Title' ? '• ' + $json.variantTitle : '' }}\n\n🔴 *0 units remaining*\nSKU: `{{ $json.sku }}`\n\n<{{ $json.productUrl }}|View Product>",
+              "type": "string"
+            },
+            {
+              "id": "alertType",
+              "name": "alertType",
+              "value": "out_of_stock",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "format-low-alert",
+      "name": "Format Low Stock",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1100, 150],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=⚠️ *Low Stock Warning*\n\n*{{ $json.productTitle }}*\n{{ $json.variantTitle !== 'Default Title' ? '• ' + $json.variantTitle : '' }}\n\n📉 *{{ $json.quantity }} units left*\nSKU: `{{ $json.sku }}`",
+              "type": "string"
+            },
+            {
+              "id": "alertType",
+              "name": "alertType",
+              "value": "low",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "merge-alerts",
+      "name": "Merge All Alerts",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1320, 0],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+    {
+      "id": "send-slack-alert",
+      "name": "Send to Slack #inventory",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [1540, 0],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "inventory-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackMessage }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "id": "check-needs-supplier-email",
+      "name": "Needs Supplier Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1760, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-critical-or-oos",
+              "leftValue": "={{ $json.alertType }}",
+              "rightValue": "critical",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      }
+    },
+    {
+      "id": "send-supplier-email",
+      "name": "Email Supplier",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1980, -100],
+      "parameters": {
+        "sendTo": "supplier@example.com",
+        "subject": "=Urgent: Stock Required - {{ $('Split by Status').item.json.productTitle }}",
+        "emailType": "html",
+        "message": "=<h2>Stock Replenishment Required</h2>\n<p>We need to restock the following item:</p>\n<table style=\"border-collapse: collapse; width: 100%; max-width: 500px;\">\n  <tr>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\"><strong>Product</strong></td>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\">{{ $('Split by Status').item.json.productTitle }}</td>\n  </tr>\n  <tr>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\"><strong>Variant</strong></td>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\">{{ $('Split by Status').item.json.variantTitle }}</td>\n  </tr>\n  <tr>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\"><strong>SKU</strong></td>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\">{{ $('Split by Status').item.json.sku }}</td>\n  </tr>\n  <tr>\n    <td style=\"border: 1px solid #ddd; padding: 8px;\"><strong>Current Stock</strong></td>\n    <td style=\"border: 1px solid #ddd; padding: 8px; color: #dc3545;\">{{ $('Split by Status').item.json.quantity }} units</td>\n  </tr>\n</table>\n<p style=\"margin-top: 20px;\">Please advise on availability and lead time.</p>\n<p>Thank you,<br>Operations Team</p>"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CREDENTIAL_ID",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "id": "log-to-airtable",
+      "name": "Log Alert to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1980, 100],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Inventory Alerts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Product": "={{ $('Split by Status').item.json.productTitle }}",
+            "Variant": "={{ $('Split by Status').item.json.variantTitle }}",
+            "SKU": "={{ $('Split by Status').item.json.sku }}",
+            "Quantity": "={{ $('Split by Status').item.json.quantity }}",
+            "Status": "={{ $json.alertType }}",
+            "Alert Time": "={{ $now.toISO() }}",
+            "Supplier Notified": "={{ $('Needs Supplier Email?').outputIndex === 0 ? 'Yes' : 'No' }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "no-alerts",
+      "name": "No Alerts Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [880, 150],
+      "parameters": {}
+    },
+    {
+      "id": "sticky-note-description",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 📊 Order Ops - Inventory Alerts\n\n**Trigger:** Every hour\n\n**Flow:**\n1. Get all products from Shopify\n2. Extract inventory levels\n3. Filter low/critical/out-of-stock\n4. Send alerts to Slack #inventory-alerts\n5. Email supplier for critical items\n6. Log to Airtable\n\n**Thresholds:**\n- Low: ≤ 10 units\n- Critical: ≤ 3 units\n- Out of Stock: 0 units\n\n**Credentials:**\n- Shopify API\n- Slack Bot Token\n- Gmail OAuth2\n- Airtable Token",
+        "width": 350,
+        "height": 320
+      }
+    }
+  ],
+  "connections": {
+    "Hourly Check": {
+      "main": [
+        [
+          {
+            "node": "Get All Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Products": {
+      "main": [
+        [
+          {
+            "node": "Extract Inventory Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Inventory Data": {
+      "main": [
+        [
+          {
+            "node": "Any Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Alerts?": {
+      "main": [
+        [
+          {
+            "node": "Split by Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Alerts Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split by Status": {
+      "main": [
+        [
+          {
+            "node": "Format Critical Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Out of Stock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Low Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Critical Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge All Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Out of Stock": {
+      "main": [
+        [
+          {
+            "node": "Merge All Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Low Stock": {
+      "main": [
+        [
+          {
+            "node": "Merge All Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All Alerts": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack #inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Slack #inventory": {
+      "main": [
+        [
+          {
+            "node": "Needs Supplier Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Supplier Email?": {
+      "main": [
+        [
+          {
+            "node": "Email Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Alert to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Supplier": {
+      "main": [
+        [
+          {
+            "node": "Log Alert to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "e-commerce"
+    },
+    {
+      "name": "shopify"
+    },
+    {
+      "name": "inventory"
+    },
+    {
+      "name": "alerts"
+    }
+  ]
+}

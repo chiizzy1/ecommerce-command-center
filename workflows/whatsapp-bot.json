@@ -1,0 +1,258 @@
+{
+  "name": "Social Hub - WhatsApp Bot",
+  "nodes": [
+    {
+      "id": "whatsapp-trigger",
+      "name": "WhatsApp Message Received",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "updates": ["messages"]
+      },
+      "credentials": {
+        "whatsAppTriggerApi": {
+          "id": "WHATSAPP_CREDENTIAL_ID",
+          "name": "WhatsApp Business"
+        }
+      }
+    },
+    {
+      "id": "extract-message",
+      "name": "Extract Message Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\n// WhatsApp webhook structure\nconst entry = input.entry?.[0];\nconst changes = entry?.changes?.[0];\nconst value = changes?.value;\nconst message = value?.messages?.[0];\nconst contact = value?.contacts?.[0];\n\nif (!message) {\n  // No message in this webhook (might be a status update)\n  return [{ json: { skip: true } }];\n}\n\nreturn {\n  messageId: message.id,\n  from: message.from,\n  customerName: contact?.profile?.name || 'Customer',\n  timestamp: new Date(parseInt(message.timestamp) * 1000).toISOString(),\n  type: message.type,\n  text: message.text?.body || message.caption || '',\n  channel: 'whatsapp',\n  phoneNumberId: value.metadata?.phone_number_id,\n  skip: false\n};"
+      }
+    },
+    {
+      "id": "check-skip",
+      "name": "Is Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [440, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "not-skip",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "call-support-bot",
+      "name": "Call Support Bot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, -50],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE_URL }}/webhook/customer-query",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.text }}"
+            },
+            {
+              "name": "channel",
+              "value": "whatsapp"
+            },
+            {
+              "name": "customerId",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "sessionId",
+              "value": "=wa_{{ $json.from }}_{{ $now.format('yyyyMMdd') }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "send-whatsapp-reply",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [880, -50],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "phoneNumberId": "={{ $('Extract Message Data').item.json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $('Extract Message Data').item.json.from }}",
+        "textBody": "={{ $json.response }}"
+      },
+      "credentials": {
+        "whatsAppApi": {
+          "id": "WHATSAPP_CREDENTIAL_ID",
+          "name": "WhatsApp Business"
+        }
+      }
+    },
+    {
+      "id": "log-conversation",
+      "name": "Log Conversation",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [1100, -50],
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Conversations",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Channel": "WhatsApp",
+            "Customer ID": "={{ $('Extract Message Data').item.json.from }}",
+            "Customer Name": "={{ $('Extract Message Data').item.json.customerName }}",
+            "Customer Message": "={{ $('Extract Message Data').item.json.text }}",
+            "Bot Response": "={{ $('Call Support Bot').item.json.response }}",
+            "Intent": "={{ $('Call Support Bot').item.json.intent }}",
+            "Timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "no-op",
+      "name": "Skip (Status Update)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [660, 100],
+      "parameters": {}
+    },
+    {
+      "id": "sticky-note",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 📱 Social Hub - WhatsApp Bot\n\n**Trigger:** WhatsApp message webhook\n\n**Flow:**\n1. Extract message data from webhook\n2. Skip if status update (not a message)\n3. Call the Customer Support Bot workflow\n4. Send AI response back via WhatsApp\n5. Log conversation to Airtable\n\n**Credentials:**\n- WhatsApp Business API\n- Airtable Token\n\n**Setup:**\n1. Create Meta Business Account\n2. Set up WhatsApp Business API\n3. Configure webhook URL in Meta Developer Portal",
+        "width": 350,
+        "height": 300
+      }
+    }
+  ],
+  "connections": {
+    "WhatsApp Message Received": {
+      "main": [
+        [
+          {
+            "node": "Extract Message Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Message Data": {
+      "main": [
+        [
+          {
+            "node": "Is Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Message?": {
+      "main": [
+        [
+          {
+            "node": "Call Support Bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip (Status Update)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Support Bot": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "social"
+    },
+    {
+      "name": "whatsapp"
+    },
+    {
+      "name": "chatbot"
+    }
+  ]
+}

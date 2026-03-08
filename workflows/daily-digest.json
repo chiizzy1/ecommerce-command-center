@@ -1,0 +1,385 @@
+{
+  "name": "Command Center - Daily Digest",
+  "nodes": [
+    {
+      "id": "schedule-trigger",
+      "name": "Daily 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "get-yesterday-orders",
+      "name": "Get Yesterday's Orders",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [220, -150],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "filterByFormula": "=IS_AFTER({Created}, DATEADD(TODAY(), -1, 'days'))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "get-yesterday-conversations",
+      "name": "Get Yesterday's Conversations",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [220, 0],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Conversations",
+          "mode": "name"
+        },
+        "filterByFormula": "=IS_AFTER({Timestamp}, DATEADD(TODAY(), -1, 'days'))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "get-inventory-alerts",
+      "name": "Get Inventory Alerts",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [220, 150],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Inventory Alerts",
+          "mode": "name"
+        },
+        "filterByFormula": "=AND(IS_AFTER({Detected At}, DATEADD(TODAY(), -1, 'days')), OR({Status} = 'critical', {Status} = 'out_of_stock'))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Token"
+        }
+      }
+    },
+    {
+      "id": "merge-data",
+      "name": "Merge All Data",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [440, 0],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+    {
+      "id": "calculate-metrics",
+      "name": "Calculate Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "parameters": {
+        "jsCode": "const orders = $('Get Yesterday\\'s Orders').all();\nconst conversations = $('Get Yesterday\\'s Conversations').all();\nconst inventoryAlerts = $('Get Inventory Alerts').all();\n\n// Order metrics\nconst totalOrders = orders.length;\nconst totalRevenue = orders.reduce((sum, o) => sum + parseFloat(o.json['Total Price'] || 0), 0);\nconst vipOrders = orders.filter(o => o.json['VIP'] === 'Yes').length;\nconst avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;\n\n// Conversation metrics by channel\nconst channelBreakdown = {};\nfor (const conv of conversations) {\n  const channel = conv.json['Channel'] || 'Unknown';\n  channelBreakdown[channel] = (channelBreakdown[channel] || 0) + 1;\n}\n\nconst totalConversations = conversations.length;\nconst escalations = conversations.filter(c => c.json['Escalated'] === 'Yes').length;\nconst escalationRate = totalConversations > 0 ? (escalations / totalConversations * 100).toFixed(1) : 0;\n\n// Intent breakdown\nconst intentBreakdown = {};\nfor (const conv of conversations) {\n  const intent = conv.json['Intent'] || 'Unknown';\n  intentBreakdown[intent] = (intentBreakdown[intent] || 0) + 1;\n}\n\n// Inventory alerts\nconst criticalItems = inventoryAlerts.filter(a => a.json['Status'] === 'critical').length;\nconst outOfStockItems = inventoryAlerts.filter(a => a.json['Status'] === 'out_of_stock').length;\n\nreturn {\n  date: $now.minus({ days: 1 }).toFormat('yyyy-MM-dd'),\n  orders: {\n    total: totalOrders,\n    revenue: totalRevenue.toFixed(2),\n    vip: vipOrders,\n    avgOrderValue: avgOrderValue.toFixed(2)\n  },\n  conversations: {\n    total: totalConversations,\n    escalations: escalations,\n    escalationRate: escalationRate,\n    byChannel: channelBreakdown,\n    byIntent: intentBreakdown\n  },\n  inventory: {\n    critical: criticalItems,\n    outOfStock: outOfStockItems,\n    total: inventoryAlerts.length\n  }\n};"
+      }
+    },
+    {
+      "id": "format-slack-digest",
+      "name": "Format Slack Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [880, 0],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "slackMessage",
+              "name": "slackMessage",
+              "value": "=📊 *Daily Operations Digest - {{ $json.date }}*\n\n💰 *Orders*\n• Total Orders: *{{ $json.orders.total }}*\n• Revenue: *${{ $json.orders.revenue }}*\n• VIP Orders: *{{ $json.orders.vip }}*\n• Avg Order Value: *${{ $json.orders.avgOrderValue }}*\n\n💬 *Customer Conversations*\n• Total: *{{ $json.conversations.total }}*\n• Escalations: *{{ $json.conversations.escalations }}* ({{ $json.conversations.escalationRate }}%)\n• By Channel: {{ Object.entries($json.conversations.byChannel).map(([k,v]) => `${k}: ${v}`).join(' | ') }}\n\n📦 *Inventory Alerts*\n• Critical: *{{ $json.inventory.critical }}*\n• Out of Stock: *{{ $json.inventory.outOfStock }}*\n\n---\n_Generated automatically at {{ $now.format('HH:mm') }}_",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "send-slack-digest",
+      "name": "Send to #daily-digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [1100, 0],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "daily-digest",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackMessage }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "id": "ai-generate-insights",
+      "name": "AI Generate Insights",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1100, 150],
+      "parameters": {
+        "prompt": {
+          "promptType": "define",
+          "text": "=You are a business analyst. Based on these daily metrics, provide 2-3 actionable insights:\n\nOrders: {{ $('Calculate Metrics').item.json.orders.total }} total, ${{ $('Calculate Metrics').item.json.orders.revenue }} revenue\nAvg Order Value: ${{ $('Calculate Metrics').item.json.orders.avgOrderValue }}\nConversations: {{ $('Calculate Metrics').item.json.conversations.total }} total\nEscalation Rate: {{ $('Calculate Metrics').item.json.conversations.escalationRate }}%\nInventory Issues: {{ $('Calculate Metrics').item.json.inventory.critical }} critical, {{ $('Calculate Metrics').item.json.inventory.outOfStock }} out of stock\n\nProvide brief, actionable insights (2-3 bullet points)."
+        }
+      }
+    },
+    {
+      "id": "send-insights",
+      "name": "Send AI Insights",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [1320, 150],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "daily-digest",
+          "mode": "name"
+        },
+        "text": "=🤖 *AI Insights*\n\n{{ $json.text || $json.response }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [1100, 350],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list"
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "id": "sticky-note",
+      "name": "Workflow Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -200],
+      "parameters": {
+        "content": "## 📊 Command Center - Daily Digest\n\n**Trigger:** Daily at 8 AM\n\n**Flow:**\n1. Fetch yesterday's data from Airtable:\n   - Orders\n   - Conversations\n   - Inventory Alerts\n2. Calculate key metrics\n3. Format and send Slack digest\n4. AI generates actionable insights\n\n**Metrics Included:**\n- Order count, revenue, AOV, VIP %\n- Conversation volume by channel\n- Escalation rate\n- Inventory alerts",
+        "width": 350,
+        "height": 300
+      }
+    }
+  ],
+  "connections": {
+    "Daily 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Get Yesterday's Orders",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Yesterday's Conversations",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Inventory Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Yesterday's Orders": {
+      "main": [
+        [
+          {
+            "node": "Merge All Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Yesterday's Conversations": {
+      "main": [
+        [
+          {
+            "node": "Merge All Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Inventory Alerts": {
+      "main": [
+        [
+          {
+            "node": "Merge All Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All Data": {
+      "main": [
+        [
+          {
+            "node": "Calculate Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Metrics": {
+      "main": [
+        [
+          {
+            "node": "Format Slack Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Slack Digest": {
+      "main": [
+        [
+          {
+            "node": "Send to #daily-digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to #daily-digest": {
+      "main": [
+        [
+          {
+            "node": "AI Generate Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Generate Insights",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Generate Insights": {
+      "main": [
+        [
+          {
+            "node": "Send AI Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "E-commerce Command Center",
+    "instanceId": "showcase"
+  },
+  "tags": [
+    {
+      "name": "command-center"
+    },
+    {
+      "name": "reporting"
+    },
+    {
+      "name": "ai"
+    }
+  ]
+}
